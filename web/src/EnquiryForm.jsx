@@ -12,6 +12,7 @@ export default function EnquiryForm() {
 
   async function submit(e) {
     e.preventDefault();
+    if (status === 'Sending...') return;
     setStatus('Sending...');
     try {
       await api('/leads', { method: 'POST', body: { ...form, submission_id: submissionId } });
@@ -36,7 +37,7 @@ export default function EnquiryForm() {
           <option value="accounts">Billing question</option>
         </select>
         <textarea placeholder="How can we help?" value={form.message} onChange={update('message')} />
-        <button type="submit">Send</button>
+        <button type="submit" disabled={status === 'Sending...'}>Send</button>
       </form>
       {status && <p>{status}</p>}
     </section>

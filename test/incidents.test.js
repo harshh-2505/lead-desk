@@ -120,7 +120,7 @@ test('4 scheduler response does not expose lead records', async (t) => {
     { date: '2026-01-01', count: 1 });
 });
 
-test('5 upgrade through 003 restores missing text and preserves edited content', (t) => {
+function legacyDb(t) {
   const dir = mkdtempSync(join(tmpdir(), 'lead-test-'));
   const db = openDb();
   t.after(() => {
@@ -134,6 +134,11 @@ test('5 upgrade through 003 restores missing text and preserves edited content',
   apply('001_init.sql');
   apply('002_notes.sql');
   addUser(db, { id: 1, role: 'admin', team: 'sales' });
+  return { db, apply };
+}
+
+test('5 upgrade through 003 restores missing text and preserves edited content', (t) => {
+  const { db, apply } = legacyDb(t);
   insert(db);
   db.exec("INSERT INTO notes (lead_id,author_id,body) VALUES (1,1,'legacy'),(1,1,'old')");
   apply('003_notes_content.sql');
@@ -154,4 +159,21 @@ test('6 concurrent taps and subsequent retry share a lead and a single receipt',
   assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n, 1);
   for (const key of ['two', undefined, undefined]) assert.equal((await send(key)).status, 201);
   assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n, 4);
+});
+
+test('6 migration preserves duplicate records and their note references', (t) => {
+  const { db, apply } = legacyDb(t);
+  apply('003_notes_content.sql');
+  insert(db);
+  insert(db);
+  db.exec("UPDATE leads SET submission_id='repeat'");
+  db.exec("INSERT INTO notes (lead_id,author_id,body) VALUES (2,1,'keep me')");
+  migrate(db);
+  assert.deepEqual(db.prepare('SELECT submission_id FROM leads ORDER BY id').all()
+    .map(row => row.submission_id), ['repeat', null]);
+  assert.equal(db.prepare('SELECT submission_id FROM legacy_submission_ids WHERE lead_id=2').get()
+    .submission_id, 'repeat');
+  assert.equal(db.prepare('SELECT content FROM notes WHERE lead_id=2').get().content, 'keep me');
+  assert.throws(() => db.exec("UPDATE leads SET submission_id='repeat' WHERE id=2"), /UNIQUE/);
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 });
